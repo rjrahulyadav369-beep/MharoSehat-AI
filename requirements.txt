@@ -1,2 +1,89 @@
-openai>=1.40.0
-python-dotenv>=1.0.1
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pathlib import Path
+from pydantic import BaseModel
+
+from doctor_assistant.medical_assistant import ClinicalAssistant, PatientCase
+
+BASE_DIR = Path(__file__).resolve().parent
+
+app = FastAPI(
+    title="MharoSehat AI Doctor Assistant",
+    description="AI-powered clinical decision support for doctors and clinicians.",
+    version="1.0.0",
+)
+
+app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+
+class DoctorAssessmentRequest(BaseModel):
+    age: int | None = None
+    sex: str = "unknown"
+    symptoms: str = ""
+    duration: str = ""
+    history: str = ""
+    allergies: str = ""
+    medications: str = ""
+    vitals_temp: str = ""
+    vitals_spo2: str = ""
+    pregnancy: bool = False
+    use_llm: bool = False
+
+
+@app.get("/", response_class=HTMLResponse)
+async def home(request: Request):
+    return templates.TemplateResponse(
+        "index.html",
+        {"request": request, "title": "MharoSehat AI Doctor Assistant"},
+    )
+
+
+@app.post("/api/assess")
+async def assess_case(payload: DoctorAssessmentRequest):
+    symptoms = [item.strip() for item in payload.symptoms.split(",") if item.strip()]
+    history = [item.strip() for item in payload.history.split(",") if item.strip()]
+    allergies = [item.strip() for item in payload.allergies.split(",") if item.strip()]
+    medications = [item.strip() for item in payload.medications.split(",") if item.strip()]
+
+    vitals = {}
+    if payload.vitals_temp:
+        vitals["temp"] = payload.vitals_temp
+    if payload.vitals_spo2:
+        vitals["spo2"] = payload.vitals_spo2
+
+    patient = PatientCase(
+        age=payload.age,
+        sex=payload.sex,
+        symptoms=symptoms,
+        duration=payload.duration,
+        medical_history=history,
+        allergies=allergies,
+        medications=medications,
+        pregnancy=payload.pregnancy,
+        vitals=vitals,
+    )
+
+    assistant = ClinicalAssistant()
+    result = assistant.assess_patient(patient, use_llm=payload.use_llm)
+
+    return {
+        "patient_summary": result["patient_summary"],
+        "red_flags": result["red_flags"],
+        "differential": result["differential"],
+        "next_steps": result["next_steps"],
+        "llm_note": result.get("llm_note", ""),
+    }
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "app": "MharoSehat AI Doctor Assistant"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=True)
